@@ -10,7 +10,7 @@ Build: `scripts/build-port.sh ../rsbrokenmedia` in `circuit-forge`. The original
 - Sync follows its parameter. In the original only a click on the button in the open editor switches it, so a saved project plays unsynced.
 - Opening the editor keeps the clock rate. The original sets it back when Sync is on.
 - Nothing is allocated or locked while it plays: both distortions, both codecs and the downsampling filters exist from the start.
-- A reset by the host clears the buffer and the codecs. Input that isn't a number counts as silence.
+- A reset by the host clears the buffer and the codecs. Input that isn't a number counts as silence, and input is limited to ±100 (+40 dBFS).
 - The μ-law codec is written anew, because its tables carried no licence. It gives the same for every 16-bit value but -32768.
 - Menus open above their box. They would lie over it and be cut off at the window's edge.
 - Unused modulators whose origin isn't clear are removed.

@@ -9,7 +9,7 @@ homepage = "https://github.com/reillypascal/RSBrokenMedia"
 [upstream]
 repository = "https://github.com/reillypascal/RSBrokenMedia"
 commit = "5962465f7f43003eeeccb8e8c26f7c2094a456b5"
-changes = "Built for WebAssembly, with the editor as a separate web module. Sync to the host works without opening the editor, the μ-law codec is written anew, and nothing is allocated while it plays."
+changes = "Built for WebAssembly, with the editor as a separate web module. Sync to the host works without opening the editor, opening the editor keeps the clock rate, the μ-law codec is written anew, and nothing is allocated while it plays."
 
 [[component]]
 name = "GSM 06.10"
