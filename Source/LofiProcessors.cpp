@@ -16,6 +16,14 @@
 
 #include "LofiProcessors.h"
 
+static DownsamplingFilters designFilters(int sampleRate, int order)
+{
+    DownsamplingFilters filters;
+    for (int i = 0; i < static_cast<int>(filters.size()); ++i)
+        filters[i] = juce::dsp::FilterDesign<float>::designIIRLowpassHighOrderButterworthMethod((sampleRate / (i + 1)) * 0.4, sampleRate, order);
+    return filters;
+}
+
 Bitcrusher::Bitcrusher() = default;
 
 Bitcrusher::~Bitcrusher() = default;
@@ -53,7 +61,7 @@ void Bitcrusher::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer
     }
 }
 
-void Bitcrusher::reset() {}
+void Bitcrusher::reset() { mParameters = {}; }
 
 LofiProcessorParameters& Bitcrusher::getParameters() { return mParameters; }
 
@@ -77,8 +85,6 @@ void SaturationProcessor::prepare(const juce::dsp::ProcessSpec& spec)
     
     mLowCutFilter.prepare(spec);
 //    *mLowCutFilter.state = *juce::dsp::IIR::Coefficients<float>::makeHighPass(mSampleRate, 75.0f);
-    mLowCutFilter.reset();
-    
     reset();
 }
 
@@ -106,7 +112,11 @@ void SaturationProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
     }
 }
 
-void SaturationProcessor::reset() {}
+void SaturationProcessor::reset()
+{
+    mParameters = {};
+    mLowCutFilter.reset();
+}
 
 LofiProcessorParameters& SaturationProcessor::getParameters() { return mParameters; }
 
@@ -138,7 +148,7 @@ void MuLawProcessor::prepare(const juce::dsp::ProcessSpec& spec)
     mSampleRate = spec.sampleRate;
     mNumChannels = spec.numChannels;
     
-    mFilterCoefficientsArray = juce::dsp::FilterDesign<float>::designIIRLowpassHighOrderButterworthMethod((mSampleRate / mParameters.downsampling) * 0.4, mSampleRate, mResamplingFilterOrder);
+    mFilterCoefficients = designFilters(mSampleRate, mResamplingFilterOrder);
         
     mPreFilters.resize(mNumChannels);
     mPostFilters.resize(mNumChannels);
@@ -150,13 +160,8 @@ void MuLawProcessor::prepare(const juce::dsp::ProcessSpec& spec)
         
         for (int filter = 0; filter < mResamplingFilterOrder / 2; ++filter)
         {
-            mPreFilters[channel][filter].reset();
             mPreFilters[channel][filter].prepare(spec);
-            mPreFilters[channel][filter].coefficients = mFilterCoefficientsArray.getObjectPointer(filter);
-            
-            mPostFilters[channel][filter].reset();
             mPostFilters[channel][filter].prepare(spec);
-            mPostFilters[channel][filter].coefficients = mFilterCoefficientsArray.getObjectPointer(filter);
         }
     }
     
@@ -176,9 +181,7 @@ void MuLawProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBu
         {
             // Mu-Law processing on channelData
             int16_t pcm_in = static_cast<int16_t>(channelData[sample] * 32767.0);
-            uint8_t compressed = Lin2MuLaw(pcm_in);
-            
-            int16_t pcm_out = MuLaw2Lin(compressed);
+            int16_t pcm_out = companded(pcm_in);
             channelData[sample] = static_cast<float>(pcm_out) * mOutScale;
             
             // downsample and filter
@@ -214,49 +217,57 @@ void MuLawProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBu
     }
 }
 
-void MuLawProcessor::reset() {}
+void MuLawProcessor::reset()
+{
+    mParameters = {};
+    useFiltersFor(mParameters.downsampling);
+    
+    for (auto* filters : { &mPreFilters, &mPostFilters })
+        for (auto& channel : *filters)
+            for (auto& filter : channel)
+                filter.reset();
+    
+    std::fill(mDownsamplingCounter.begin(), mDownsamplingCounter.end(), 0);
+    std::fill(mDownsamplingInput.begin(), mDownsamplingInput.end(), 0.0f);
+}
+
+void MuLawProcessor::useFiltersFor(int downsampling)
+{
+    const auto& coefficients = mFilterCoefficients.at(downsampling - 1);
+    
+    for (auto* filters : { &mPreFilters, &mPostFilters })
+        for (auto& channel : *filters)
+            for (int filter = 0; filter < static_cast<int>(channel.size()); ++filter)
+                channel[filter].coefficients = coefficients.getObjectPointer(filter);
+}
 
 LofiProcessorParameters& MuLawProcessor::getParameters() { return mParameters; }
 
 void MuLawProcessor::setParameters(const LofiProcessorParameters& params)
 {
     if (mParameters.downsampling != params.downsampling)
-    {
-        // coefficients
-        mFilterCoefficientsArray = juce::dsp::FilterDesign<float>::designIIRLowpassHighOrderButterworthMethod((mSampleRate / params.downsampling) * 0.4, mSampleRate, mResamplingFilterOrder); 
-        
-        for (int channel = 0; channel < mNumChannels; ++channel)
-        {
-            for (int filter = 0; filter < mResamplingFilterOrder / 2; ++filter)
-            {
-                mPreFilters[channel][filter].coefficients = mFilterCoefficientsArray.getObjectPointer(filter);
-                
-                mPostFilters[channel][filter].coefficients = mFilterCoefficientsArray.getObjectPointer(filter);
-            }
-        }
-    }
+        useFiltersFor(params.downsampling);
     
     mParameters = params;
 }
 
-inline unsigned char MuLawProcessor::Lin2MuLaw(int16_t pcm_val)
+int16_t MuLawProcessor::companded(int16_t sample)
 {
-    int sign = (pcm_val >> 8) & 0x80;
-    if (sign)
-        pcm_val = static_cast<int16_t>(-pcm_val);
-    if (pcm_val > mMuLawClip)
-        pcm_val = mMuLawClip;
-    pcm_val = static_cast<int16_t>(pcm_val + mMuLawBias);
-    int exponent = static_cast<int>(MuLawCompressTable[(pcm_val >> 7) & 0xff]);
-    int mantissa = (pcm_val >> (exponent + 3)) & 0x0f;
-    int compressedByte = ~(sign | (exponent << 4) | mantissa);
+    constexpr int bias = 132;
+    const bool negative = sample < 0;
+    const int magnitude = std::min(std::abs(static_cast<int>(sample)), 32767 - bias) + bias; // 132 to 32767
     
-    return static_cast<unsigned char>(compressedByte);
-}
-
-inline short MuLawProcessor::MuLaw2Lin(uint8_t u_val)
-{
-    return MuLawDecompressTable[u_val];
+    // an exponent of 3 bits and the 4 bits after the leading one stay
+    int exponent = 0;
+    while ((magnitude >> (exponent + 8)) != 0)
+        ++exponent;
+    const int step = exponent + 3;
+    
+    // back to the middle of the step
+    const int result = (((magnitude >> step) << step) + (1 << (step - 1))) - bias;
+    
+    // the smallest negative value is -1, not 0
+    return static_cast<int16_t>(negative ? -std::max(result, 1) : result);
 }
 
 //==============================================================================
@@ -267,8 +278,9 @@ GSMProcessor::~GSMProcessor() = default;
 void GSMProcessor::prepare(const juce::dsp::ProcessSpec& spec)
 {
     mSampleRate = spec.sampleRate;
+    mMonoBuffer.setSize(1, static_cast<int>(spec.maximumBlockSize));
     
-    mFilterCoefficientsArray = juce::dsp::FilterDesign<float>::designIIRLowpassHighOrderButterworthMethod((mSampleRate / mParameters.downsampling) * 0.4, mSampleRate, mResamplingFilterOrder);
+    mFilterCoefficients = designFilters(mSampleRate, mResamplingFilterOrder);
     
     mPreFilters.resize(mResamplingFilterOrder / 2);
     mPostFilters.resize(mResamplingFilterOrder / 2);
@@ -276,13 +288,8 @@ void GSMProcessor::prepare(const juce::dsp::ProcessSpec& spec)
     for (int filter = 0; filter < mResamplingFilterOrder / 2; ++filter)
     {
         // prepare each pre-filter
-        mPreFilters[filter].reset();
         mPreFilters[filter].prepare(spec);
-        mPreFilters[filter].coefficients = mFilterCoefficientsArray.getObjectPointer(filter);
-        
-        mPostFilters[filter].reset();
         mPostFilters[filter].prepare(spec);
-        mPostFilters[filter].coefficients = mFilterCoefficientsArray.getObjectPointer(filter);
     }
     
     reset();
@@ -293,12 +300,12 @@ void GSMProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuff
     int numSamples = buffer.getNumSamples();
     int numChannels = buffer.getNumChannels();
     
-    juce::AudioBuffer<float> monoBuffer(1, numSamples);
+    auto& monoBuffer = mMonoBuffer;
     monoBuffer.copyFrom(0, 0, buffer, 0, 0, numSamples);
     if (numChannels > 1)
     {
         monoBuffer.addFrom(0, 0, buffer, 1, 0, numSamples);
-        monoBuffer.applyGain(0.5f);
+        monoBuffer.applyGain(0, numSamples, 0.5f);
     }
     
     auto* src = monoBuffer.getWritePointer(0);
@@ -377,26 +384,40 @@ void GSMProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuff
     }
 }
 
-void GSMProcessor::reset() {}
+void GSMProcessor::reset()
+{
+    mParameters = {};
+    useFiltersFor(mParameters.downsampling);
+    
+    for (auto* filters : { &mPreFilters, &mPostFilters })
+        for (auto& filter : *filters)
+            filter.reset();
+    
+    *mEncode = {};
+    *mDecode = {};
+    for (auto* signal : { mGsmSignalInput.get(), mGsmSignal.get(), mGsmSignalOutput.get() })
+        std::fill(signal, signal + 160, gsm_signal { 0 });
+    
+    mGsmSignalCounter = 0;
+    mDownsamplingCounter = 0;
+    mCurrentSample = 0.0f;
+}
+
+void GSMProcessor::useFiltersFor(int downsampling)
+{
+    const auto& coefficients = mFilterCoefficients.at(downsampling - 1);
+    
+    for (auto* filters : { &mPreFilters, &mPostFilters })
+        for (int filter = 0; filter < static_cast<int>(filters->size()); ++filter)
+            (*filters)[filter].coefficients = coefficients.getObjectPointer(filter);
+}
 
 LofiProcessorParameters& GSMProcessor::getParameters() { return mParameters; }
 
 void GSMProcessor::setParameters(const LofiProcessorParameters& params)
 {
     if (mParameters.downsampling != params.downsampling)
-    {
-        // coefficients
-        mFilterCoefficientsArray = juce::dsp::FilterDesign<float>::designIIRLowpassHighOrderButterworthMethod((mSampleRate / params.downsampling) * 0.4, mSampleRate, mResamplingFilterOrder);
-        
-        for (int filter = 0; filter < mResamplingFilterOrder / 2; ++filter)
-        {
-            // update each pre-filter
-            mPreFilters[filter].coefficients = mFilterCoefficientsArray.getObjectPointer(filter);
-            
-            // update each post-filter
-            mPostFilters[filter].coefficients = mFilterCoefficientsArray.getObjectPointer(filter);
-        }
-    }
+        useFiltersFor(params.downsampling);
     
     mParameters = params;
 }

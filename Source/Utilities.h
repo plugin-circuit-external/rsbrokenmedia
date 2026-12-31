@@ -69,25 +69,6 @@ public:
     virtual void setParameters(const LofiProcessorParameters& params) = 0;
 };
 
-class LockGuardedPosInfo
-{
-public:
-    void set(const juce::AudioPlayHead::PositionInfo& newInfo)
-    {
-        const std::lock_guard<std::mutex> lock(mMutex);
-        mInfo = newInfo;
-    }
-    
-    juce::AudioPlayHead::PositionInfo get() noexcept
-    {
-        const std::lock_guard<std::mutex> lock(mMutex);
-        return mInfo;
-    }
-private:
-    std::mutex mMutex;
-    juce::AudioPlayHead::PositionInfo mInfo;
-};
-
 /*
 inline float randomFloatStdDev(float mean = 0, float stdDev = 1)
 {

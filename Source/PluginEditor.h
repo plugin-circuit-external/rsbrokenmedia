@@ -74,7 +74,8 @@ private:
     std::unique_ptr<SliderAttachment> repeatsAttachment;
     std::unique_ptr<SliderAttachment> dryWetMixAttachment;
     
-    std::unique_ptr<ButtonAttachment> clockModeAttachment;
+    void showClockSlider(bool useDawClock);
+    std::unique_ptr<juce::ParameterAttachment> clockModeAttachment;
     
     std::unique_ptr<ComboBoxAttachment> distMenuAttachment;
     std::unique_ptr<ComboBoxAttachment> codecModeMenuAttachment;

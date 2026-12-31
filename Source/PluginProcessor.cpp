@@ -7,7 +7,9 @@
 */
 
 #include "PluginProcessor.h"
-#include "PluginEditor.h"
+#if ! RSBROKENMEDIA_HEADLESS
+ #include "PluginEditor.h"
+#endif
 
 //==============================================================================
 RSBrokenMediaAudioProcessor::RSBrokenMediaAudioProcessor()
@@ -158,6 +160,19 @@ void RSBrokenMediaAudioProcessor::prepareToPlay (double sampleRate, int samplesP
     spec.numChannels = getTotalNumInputChannels();
     
     dryWetMixer.prepare(spec);
+    codecProcessors.muLaw.prepare(spec);
+    codecProcessors.gsm.prepare(spec);
+    
+    reset();
+}
+
+void RSBrokenMediaAudioProcessor::reset()
+{
+    brokenPlayer.reset();
+    dryWetMixer.reset();
+    slotProcessor = nullptr;
+    prevSlotCodec = 0;
+    lastClock = -1;
 }
 
 void RSBrokenMediaAudioProcessor::releaseResources()
@@ -202,11 +217,20 @@ void RSBrokenMediaAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer
     for (auto i = totalNumInputChannels; i < totalNumOutputChannels; ++i)
         buffer.clear (i, 0, buffer.getNumSamples());
     
+    // a sample that is no number, or a huge one, would stay in the filters and the buffer
+    for (int channel = 0; channel < totalNumInputChannels; ++channel)
+    {
+        auto* channelData = buffer.getWritePointer(channel);
+        for (int sample = 0; sample < buffer.getNumSamples(); ++sample)
+            channelData[sample] = std::isfinite(channelData[sample]) ? juce::jlimit(-100.0f, 100.0f, channelData[sample]) : 0.0f;
+    }
+    
     //======== tempo ========
-    audioPlayHead = this->getPlayHead();
-    lastPosInfo.set(audioPlayHead->getPosition().orFallback(juce::AudioPlayHead::PositionInfo {}));
-    double quarterNotes = lastPosInfo.get().getPpqPosition().orFallback(0.0);
-    std::vector<float> clockNoteValues { 16.0f, 8.0f, 4.0f, 3.0f, 2.0f, 1.5f, 1.0f, 0.75f, 0.5f, 0.25f };
+    juce::AudioPlayHead::PositionInfo posInfo;
+    if (auto* playHead = getPlayHead())
+        posInfo = playHead->getPosition().orFallback(posInfo);
+    double quarterNotes = posInfo.getPpqPosition().orFallback(0.0);
+    static constexpr std::array<float, 10> clockNoteValues { 16.0f, 8.0f, 4.0f, 3.0f, 2.0f, 1.5f, 1.0f, 0.75f, 0.5f, 0.25f };
     
     //======== get parameters ========
     float analogFX = parameters.getRawParameterValue("analogFX")->load();
@@ -216,6 +240,8 @@ void RSBrokenMediaAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer
     float lofiFX = parameters.getRawParameterValue("lofiFX")->load();
     
     float clockSpeed = parameters.getRawParameterValue("clockSpeed")->load() * (getSampleRate() / 1000);
+    
+    bool useDawClock = parameters.getRawParameterValue("clockMode")->load() >= 0.5f;
     
     int clockSpeedNoteIndex = static_cast<juce::AudioParameterChoice*>(parameters.getParameter("clockSpeedNote"))->getIndex();
     
@@ -234,17 +260,10 @@ void RSBrokenMediaAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer
     
     if (slotCodec != prevSlotCodec)
     {
-        slotProcessor = processorFactory.create(slotCodec);
+        slotProcessor = codecProcessors.get(slotCodec);
         
         if (slotProcessor != nullptr)
-        {
-            juce::dsp::ProcessSpec spec;
-            spec.sampleRate = getSampleRate();
-            spec.maximumBlockSize = buffer.getNumSamples();
-            spec.numChannels = buffer.getNumChannels();
-            
-            slotProcessor->prepare(spec);
-        }
+            slotProcessor->reset();
         
         prevSlotCodec = slotCodec;
     }
@@ -291,12 +310,20 @@ void RSBrokenMediaAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer
 //==============================================================================
 bool RSBrokenMediaAudioProcessor::hasEditor() const
 {
+   #if RSBROKENMEDIA_HEADLESS
+    return false;
+   #else
     return true; // (change this to false if you choose to not supply an editor)
+   #endif
 }
 
 juce::AudioProcessorEditor* RSBrokenMediaAudioProcessor::createEditor()
 {
+   #if RSBROKENMEDIA_HEADLESS
+    return nullptr;
+   #else
     return new RSBrokenMediaAudioProcessorEditor (*this, parameters);
+   #endif
 }
 
 //==============================================================================
@@ -324,9 +351,8 @@ juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 }
 
 //==============================================================================
-void RSBrokenMediaAudioProcessor::setUseDawClock(bool shouldUseDawClock)
+void RSBrokenMediaAudioProcessor::resetClockParameters()
 {
-    useDawClock = shouldUseDawClock;
     auto internalClockParameter = parameters.getParameter("clockSpeed");
     internalClockParameter->setValueNotifyingHost(internalClockParameter->getDefaultValue());
     auto externalClockParameter = parameters.getParameter("clockSpeedNote");

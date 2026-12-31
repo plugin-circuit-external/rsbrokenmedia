@@ -17,7 +17,7 @@ RandomLoop::RandomLoop(int bufferLen, int countLen)
 
 void RandomLoop::init() { mCounter = 0; }
 
-std::vector<int> RandomLoop::advanceCtrAndReturn()
+const std::vector<int>& RandomLoop::advanceCtrAndReturn()
 {
     if (mCounter == 0)
     {
@@ -68,7 +68,7 @@ void CDSkip::init()
     mSegmentCounter = 0; //?
 }
 
-std::vector<int> CDSkip::advanceCtrAndReturn()
+const std::vector<int>& CDSkip::advanceCtrAndReturn()
 {
     if (mCounter == 0)
     {
@@ -122,19 +122,19 @@ void BrokenPlayer::prepareToPlay(double sampleRate, int samplesPerBlock)
     spec.numChannels = getTotalNumInputChannels();
     
     mCircularBuffer.prepare(spec);
+    mDistortionProcessors.bitcrusher.prepare(spec);
+    mDistortionProcessors.saturation.prepare(spec);
     
     mReadPosition.resize(getTotalNumInputChannels());
     mPlaybackRate.resize(getTotalNumInputChannels());
     
-    std::fill(mReadPosition.begin(), mReadPosition.end(), 0);
-    std::fill(mPlaybackRate.begin(), mPlaybackRate.end(), 1.0);
+    reset();
     
     std::for_each(mTapeSpeedLine.begin(),
                   mTapeSpeedLine.end(),
                   [this](auto& line)
     {
         line.setParameters(mRampTime);
-        line.reset(getSampleRate());
     });
     
     std::for_each(mTapeStopLine.begin(),
@@ -142,7 +142,6 @@ void BrokenPlayer::prepareToPlay(double sampleRate, int samplesPerBlock)
                   [this](auto& line)
     {
         line.setParameters(mRampTime);
-        line.reset(getSampleRate());
     });
     
     srand(static_cast<uint32_t>(time(NULL)));
@@ -251,7 +250,7 @@ void BrokenPlayer::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuff
             //================ loops ================
             if (mSkipProb.at(channel) < mRandomLoopProb)
             {
-                std::vector<int> randomLoop = mRandomLooper.at(channel).advanceCtrAndReturn();
+                const auto& randomLoop = mRandomLooper.at(channel).advanceCtrAndReturn();
                 
                 channelData[sample] = mCircularBuffer.readSample(channel, mReadPosition.at(channel));
                 
@@ -284,17 +283,10 @@ void BrokenPlayer::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuff
     // new distortion processor, if necessary
     if (mCurrentDist != mPrevDist)
     {
-        mSlotProcessor = mDistortionFactory.create(mCurrentDist);
+        mSlotProcessor = mDistortionProcessors.get(mCurrentDist);
         
         if (mSlotProcessor != nullptr)
-        {
-            juce::dsp::ProcessSpec spec;
-            spec.sampleRate = getSampleRate();
-            spec.maximumBlockSize = buffer.getNumSamples();
-            spec.numChannels = buffer.getNumChannels();
-            
-            mSlotProcessor->prepare(spec);
-        }
+            mSlotProcessor->reset();
         
         mPrevDist = mCurrentDist;
     }
@@ -312,6 +304,20 @@ void BrokenPlayer::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuff
 //==============================================================================
 void BrokenPlayer::reset()
 {    
+    mCircularBuffer.reset();
+    std::fill(mReadPosition.begin(), mReadPosition.end(), 0);
+    std::fill(mPlaybackRate.begin(), mPlaybackRate.end(), 1.0);
+    std::fill(mRepeatsCounter.begin(), mRepeatsCounter.end(), 0);
+    std::fill(mSkipProb.begin(), mSkipProb.end(), 0.0f);
+    for (auto& looper : mRandomLooper)
+        looper.init();
+    mRepeater.init();
+    mTapeDirMultiplier = 1;
+    mClockCounter = 0;
+    mUseDist = false;
+    mSlotProcessor = nullptr;
+    mPrevDist = -1;
+    
     for (int line = 0; line < mTapeSpeedLine.size(); ++line)
     {
         mTapeSpeedLine.at(line).reset(getSampleRate());

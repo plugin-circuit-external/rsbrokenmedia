@@ -1,5 +1,7 @@
 # RS Broken Media
 
+This fork is a modified version: it adds a WebAssembly build ([WebCLAP](https://github.com/WebCLAP)) of [RS Broken Media](https://github.com/reillypascal/RSBrokenMedia), see [wclap/NOTES.md](wclap/NOTES.md). It is not an official build.
+
 Generates new stereo tape speeds, CD skipping patterns, and distortion effects on every pulse of an adjustable clock. Probabilibies and intensities of these effects are controlled by the "Analog FX," "Digital FX," and "Distortion FX" knobs. The "Repeats" knob controls both the number of subdivisions of the buffer, as well as the number of repeats for those subdivisions.
 
 Dropdowns offer bitcrushing/saturation modes for the "Distortion FX" knob, as well as global codec and downsampling options. Codecs currently include "μ-law" nonlinear 8-bit and the [GSM 06.10](https://quut.com/gsm/) cell phone codec.

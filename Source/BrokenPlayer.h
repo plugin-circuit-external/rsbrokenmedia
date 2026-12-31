@@ -15,24 +15,21 @@
 #include "Modulators.h"
 #include "Utilities.h"
 
-struct DistortionFactory
+// one of each, as creating them allocates
+struct DistortionProcessors
 {
-    std::unique_ptr<LofiProcessorBase> create(int type)
+    LofiProcessorBase* get(int type)
     {
-        auto iter = processorMapping.find(type);
-        if (iter != processorMapping.end())
-            return iter->second();
-        
-        return nullptr;
+        switch (type)
+        {
+            case 0: return &bitcrusher;
+            case 1: return &saturation;
+            default: return nullptr;
+        }
     }
     
-    std::map<int,
-             std::function<std::unique_ptr<LofiProcessorBase>()>> processorMapping
-    {
-        { 0, []() { return std::make_unique<Bitcrusher>(); } },
-        { 1, []() { return std::make_unique<SaturationProcessor>(); } }/*,
-        { 2, []() { return std::make_unique<ChebyDrive>(); } }*/
-    };
+    Bitcrusher bitcrusher;
+    SaturationProcessor saturation;
 };
 
 //==============================================================================
@@ -45,7 +42,7 @@ public:
     
     void init();
     
-    std::vector<int> advanceCtrAndReturn();
+    const std::vector<int>& advanceCtrAndReturn();
     
     void setBufferLength(int newBufferLen);
     
@@ -64,7 +61,7 @@ public:
     
     void init();
     
-    std::vector<int> advanceCtrAndReturn();
+    const std::vector<int>& advanceCtrAndReturn();
     
     void setBufferLength(int newBufferLen);
     
@@ -130,9 +127,6 @@ private:
     std::vector<float> mPlaybackRate { 1.0, 1.0 };
     //    std::vector<float> mChirpReadPosition { 0.0, 0.0 };
     
-    OscillatorParameters mLfoParameters;
-    SignalGenData<float> mLfoOutput;
-    
     // clock
     int mClockCounter { 0 };
     int mClockCycle { 33075 };
@@ -180,6 +174,6 @@ private:
     LofiProcessorParameters mDistortionParameters;
     
     // distortion processors
-    DistortionFactory mDistortionFactory {};
-    std::unique_ptr<LofiProcessorBase> mSlotProcessor = std::unique_ptr<LofiProcessorBase> {};
+    DistortionProcessors mDistortionProcessors;
+    LofiProcessorBase* mSlotProcessor { nullptr };
 };

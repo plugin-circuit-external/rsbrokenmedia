@@ -36,4 +36,14 @@ public:
         // fonts
 //        setDefaultSansSerifTypeface(juce::LookAndFeel::getTypefaceForFont(juce::Font("Verdana", 18.0f, juce::Font::plain)));
     }
+
+    // Without withItemThatMustBeVisible: a menu can't leave the window of the web page, so it opens above its box as a whole
+    juce::PopupMenu::Options getOptionsForComboBoxPopupMenu(juce::ComboBox& box, juce::Label& label) override
+    {
+        return juce::PopupMenu::Options().withTargetComponent(&box)
+                                         .withInitiallySelectedItem(box.getSelectedId())
+                                         .withMinimumWidth(box.getWidth())
+                                         .withMaximumNumColumns(1)
+                                         .withStandardItemHeight(label.getHeight());
+    }
 };

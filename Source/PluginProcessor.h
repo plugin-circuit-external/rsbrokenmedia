@@ -14,23 +14,21 @@
 #include "LofiProcessors.h"
 #include "Utilities.h"
 
-struct ProcessorFactory
+// one of each, as creating them allocates
+struct CodecProcessors
 {
-    std::unique_ptr<LofiProcessorBase> create(int type)
+    LofiProcessorBase* get(int type)
     {
-        auto iter = processorMapping.find(type);
-        if (iter != processorMapping.end())
-            return iter->second();
-        
-        return nullptr;
+        switch (type)
+        {
+            case 1: return &muLaw;
+            case 2: return &gsm;
+            default: return nullptr;
+        }
     }
     
-    std::map<int,
-             std::function<std::unique_ptr<LofiProcessorBase>()>> processorMapping
-    {
-        { 1, []() { return std::make_unique<MuLawProcessor>(); } },
-        { 2, []() { return std::make_unique<GSMProcessor>(); } }
-    };
+    MuLawProcessor muLaw;
+    GSMProcessor gsm;
 };
 
 //==============================================================================
@@ -49,6 +47,7 @@ public:
     //==============================================================================
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
+    void reset() override;
 
    #ifndef JucePlugin_PreferredChannelConfigurations
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
@@ -80,17 +79,14 @@ public:
     void setStateInformation (const void* data, int sizeInBytes) override;
     
     //==============================================================================
-    void setUseDawClock(bool shouldUseDawClock);
+    void resetClockParameters();
 private:
     juce::AudioProcessorValueTreeState parameters;
     
-    juce::AudioPlayHead* audioPlayHead { nullptr };
-    LockGuardedPosInfo lastPosInfo;
-    bool useDawClock { false };
     float lastClock { -1 };
     
-    ProcessorFactory processorFactory {};
-    std::unique_ptr<LofiProcessorBase> slotProcessor = std::unique_ptr<LofiProcessorBase> {};
+    CodecProcessors codecProcessors;
+    LofiProcessorBase* slotProcessor { nullptr };
     LofiProcessorParameters processorParameters;
     
     BrokenPlayer brokenPlayer;

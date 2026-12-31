@@ -76,28 +76,23 @@ RSBrokenMediaAudioProcessorEditor::RSBrokenMediaAudioProcessorEditor (RSBrokenMe
     clockSlider.setSliderStyle(juce::Slider::SliderStyle::RotaryHorizontalVerticalDrag);
     clockSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, mTextBoxWidth, mTextBoxHeight);
     addAndMakeVisible(clockSlider);
-    clockAttachment.reset(new SliderAttachment(valueTreeState, "clockSpeed", clockSlider));
     
     // button
     clockModeButton.setButtonText("Sync");
     clockModeButton.setToggleable(true);
     clockModeButton.setClickingTogglesState(true);
-    clockModeButton.onClick = [&]
+    // a click also sets both clock parameters to their defaults, a loaded state must not
+    clockModeAttachment.reset(new juce::ParameterAttachment(*valueTreeState.getParameter("clockMode"),
+                                                            [this] (float value) { showClockSlider(value >= 0.5f); }));
+    clockModeButton.onClick = [this]
     {
-        bool buttonState = clockModeButton.getToggleState();
-        if (buttonState == true)
-        {
-            clockAttachment.reset(new SliderAttachment(valueTreeState, "clockSpeedNote", clockSlider));
-            p.setUseDawClock(buttonState);
-        }
-        else
-        {
-            clockAttachment.reset(new SliderAttachment(valueTreeState, "clockSpeed", clockSlider));
-            p.setUseDawClock(buttonState);
-        }
+        const bool useDawClock = clockModeButton.getToggleState();
+        clockModeAttachment->setValueAsCompleteGesture(useDawClock ? 1.0f : 0.0f);
+        showClockSlider(useDawClock);
+        audioProcessor.resetClockParameters();
     };
     addAndMakeVisible(clockModeButton);
-    clockModeAttachment.reset(new ButtonAttachment(valueTreeState, "clockMode", clockModeButton));
+    clockModeAttachment->sendInitialUpdate();
     
     // sliders row 2 (cont.)
     bufferLengthSlider.setSliderStyle(juce::Slider::SliderStyle::RotaryHorizontalVerticalDrag);
@@ -154,6 +149,14 @@ RSBrokenMediaAudioProcessorEditor::RSBrokenMediaAudioProcessorEditor (RSBrokenMe
 
 RSBrokenMediaAudioProcessorEditor::~RSBrokenMediaAudioProcessorEditor()
 {
+    getLookAndFeel().setDefaultLookAndFeel(nullptr);
+}
+
+void RSBrokenMediaAudioProcessorEditor::showClockSlider(bool useDawClock)
+{
+    clockModeButton.setToggleState(useDawClock, juce::dontSendNotification);
+    clockAttachment.reset();
+    clockAttachment.reset(new SliderAttachment(valueTreeState, useDawClock ? "clockSpeedNote" : "clockSpeed", clockSlider));
 }
 
 //==============================================================================
