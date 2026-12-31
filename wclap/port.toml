@@ -17,4 +17,5 @@ note = "the codec in Source/gsm"
 license = "TU-Berlin-2.0"
 url = "https://quut.com/gsm/"
 copyright = ["Copyright 1992, 1993, 1994 by Jutta Degener and Carsten Bormann, Technische Universitaet Berlin"]
+paths = ["Source/gsm"]
 notice = ["Source/gsm/COPYRIGHT"]
